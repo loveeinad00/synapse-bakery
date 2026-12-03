@@ -20,11 +20,14 @@ const state = {
   rise: 0,             // 화면에 보이는 부푼 정도 (0~1)
   bake: 0,             // 굽기 진행 (0~1)
   pops: 0,
+  emitted: 0,          // 지금까지 올라온 기포 수
   sound: true,
 };
 
 const FERMENT_SECONDS_FOR_40MIN = 6;   // 40분 발효를 6초 타임랩스로
 const BAKE_SECONDS = 3.6;
+const BUBBLE_ML = 0.05;       // 기포 1개 = 기체 0.05 mL (기포 수가 누적 발생량에 정확히 비례)
+const MAX_ON_SCREEN = 24;     // 화면에 동시에 보이는 기포 수 (넘으면 오래된 것부터 저절로 터짐, 개수는 그대로 셈)
 
 try { state.sound = localStorage.getItem('yeast-sound') !== 'off'; } catch (e) { /* 저장소를 못 쓰면 기본값 */ }
 
@@ -154,12 +157,12 @@ function kickSprings(x, strength) {
 // =============================================================
 function geom() {
   const cx = W / 2;
-  const rimY = H * 0.64;
+  const rimY = H * 0.66;
   const bw = Math.min(W * 0.36, 210);          // 그릇 입구 반폭
   const bd = H * 0.17;                          // 그릇 깊이
   const ry = bw * 0.17;                         // 입구 타원 세로 반지름
   const doughHW = bw * (0.9 + 0.12 * state.rise);
-  const domeH = H * 0.06 + state.rise * H * 0.36; // 반죽이 그릇 위로 솟은 높이
+  const domeH = H * 0.06 + state.rise * H * 0.29; // 반죽이 그릇 위로 솟은 높이
   return { cx, rimY, bw, bd, ry, doughHW, domeH, tableY: rimY + bd };
 }
 
@@ -195,18 +198,16 @@ let bubbles = [];     // 표면으로 올라온 기포
 let particles = [];   // 터질 때 튀는 조각
 let floaters = [];    // '톡!' 같은 글자
 let steam = [];       // 구운 빵 김
-let bubbleClock = 0;
 
 // 반죽 속 작은 기공 (부풀수록 많이, 크게 보임)
 const pores = Array.from({ length: 46 }, () => ({
   u: rand(-0.82, 0.82), v: rand(0.12, 0.95), r: rand(1.2, 4.2), drift: rand(0.01, 0.04),
 }));
 
-function spawnBubble(g, pts, uHint) {
-  if (bubbles.length >= 14) return;
-  const u = uHint !== undefined ? clamp(uHint, -0.82, 0.82) : rand(-0.78, 0.78);
-  const size = rand(7, 13) * (0.75 + state.rise * 0.7) * Math.min(1, W / 420 + 0.3);
-  bubbles.push({ u, r: 0, max: size, age: 0, life: rand(3.2, 6), wobble: rand(0, Math.PI * 2) });
+function spawnBubble() {
+  // 기포 하나는 같은 양(0.05 mL)의 기체를 뜻하므로 크기도 모두 같게 그린다.
+  const size = 9 * Math.min(1.15, W / 380 + 0.2);
+  bubbles.push({ u: rand(-0.78, 0.78), r: 0, max: size, age: 0, wobble: rand(0, Math.PI * 2) });
 }
 
 function popBubble(b, byUser, g, pts) {
@@ -269,10 +270,6 @@ canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
     playSquish();
     vibrate(5);
-    // 부푼 반죽을 누르면 근처에서 기포가 하나 밀려 나오기도 함
-    if (state.rise > 0.15 && Math.random() < 0.6) {
-      spawnBubble(g, pts, (x - g.cx) / g.doughHW + rand(-0.25, 0.25));
-    }
     setHint('꾹! 손을 떼면 반죽이 출렁이며 돌아와요');
   }
 });
@@ -697,23 +694,23 @@ function frame(now) {
   updateSprings(dt);
   const pts = contourPoints(g);
 
-  // --- 기포 생성: 그 순간 기체 발생 속도에 비례 ---
+  // --- 기포 생성: 누적 기체량이 0.05 mL 늘 때마다 기포 1개 ---
+  //     기포 수 = floor(예측 누적 기체량 ÷ 0.05) 이므로 발생량에 비례한다.
+  //     발효가 끝나면(proofed) 기체가 더 늘지 않으므로 새 기포도 생기지 않는다.
   if (state.phase === 'fermenting' || state.phase === 'proofed') {
-    const tNow = state.phase === 'proofed' ? Math.max(1, state.simTime) : state.simTime;
-    const rate = rateAt(state.sugar, tNow);           // mL/분
     const v = predict(state.sugar, state.simTime)?.value || 0;
-    let perSec = rate > 0 ? 0.5 + (rate / 0.18) * 3.5 : 0;
-    if (state.phase === 'proofed' && v > 0.1) perSec = Math.max(perSec, 0.9);
-    bubbleClock += dt * perSec;
-    while (bubbleClock >= 1) { bubbleClock -= 1; spawnBubble(g, pts); }
+    const target = Math.floor(v / BUBBLE_ML + 1e-6);
+    let added = false;
+    while (state.emitted < target) { state.emitted++; spawnBubble(); added = true; }
+    if (added) updateHud();
   }
   for (const b of bubbles) {
     b.age += dt;
     b.wobble += dt * 4;
     b.r = b.max * clamp(b.age / 0.6, 0, 1);
   }
-  const old = bubbles.filter((b) => b.age > b.life);
-  old.forEach((b) => popBubble(b, false, g, pts));
+  // 화면이 기포로 꽉 차면 가장 오래된 기포부터 저절로 터진다 (올라온 개수 집계에는 영향 없음)
+  while (bubbles.length > MAX_ON_SCREEN) popBubble(bubbles[0], false, g, pts);
   for (const s of steam) s.age += dt;
   steam = steam.filter((s) => s.age < s.life);
 
@@ -767,6 +764,7 @@ function setPhase(phase) {
 
 function resetDough() {
   state.simTime = 0;
+  state.emitted = 0;
   state.bake = 0;
   bubbles = []; particles = []; floaters = []; steam = [];
   springOffset.fill(0); springVel.fill(0);
@@ -809,7 +807,7 @@ function updateHint() {
   if (performance.now() < hintOverride && press.active) return;
   const msg = {
     idle: '반죽을 눌러 보고, ‘발효 시작’을 눌러 부풀려 보세요',
-    fermenting: state.sugar === 0 ? '설탕이 없는 대조군… 기체가 거의 생기지 않아요' : '기포가 올라와요! 톡 눌러서 터뜨려 보세요',
+    fermenting: state.sugar === 0 ? '설탕이 없는 대조군… 기체가 거의 생기지 않아요' : '기체 0.05 mL마다 기포 1개! 톡 눌러서 터뜨려 보세요',
     proofed: state.sugar === 0 ? '대조군 실험에서는 40분 동안 눈에 띄는 변화가 없었어요' : '발효 완료! 반죽을 누르고 기포를 터뜨리거나, 오븐에 구워 보세요',
     baking: '오븐에서 굽는 중…',
     baked: '완성! 빵을 톡톡 두드려 보세요',
@@ -822,6 +820,8 @@ function updateHud() {
   const p = predict(state.sugar, Math.round(t * 100) / 100);
   $('clock').textContent = `발효 ${Math.floor(t)}분`;
   $('gas').textContent = `기체 +${fmt1(p ? p.value : 0)} mL`;
+  $('bubbleCount').textContent = `기포 ${state.emitted}개 × 0.05 mL = ${fmt2(state.emitted * BUBBLE_ML)} mL`;
+  $('bubbleCount').hidden = state.phase === 'idle' || state.phase === 'baking' || state.phase === 'baked';
 }
 
 // =============================================================
@@ -1003,6 +1003,7 @@ function showResult() {
   $('rRecipe').textContent = `설탕 ${state.sugar}% · 발효 ${state.minute}분`;
   $('rGas').textContent = `약 ${fmt1(p.value)} mL (${p.kind === 'measured' || state.sugar === 0 ? '실험값' : p.kind === 'below' ? '추정값' : '예측값'})`;
   $('rScore').textContent = `${score} / 100`;
+  $('rBubbles').textContent = `${Math.floor(p.value / BUBBLE_ML + 1e-6)}개 (1개 = 0.05 mL)`;
   $('rMeter').style.width = '0%';
   requestAnimationFrame(() => requestAnimationFrame(() => { $('rMeter').style.width = `${score}%`; }));
 

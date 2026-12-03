@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <header class="hero">
@@ -35,7 +35,10 @@
           <div class="chip" id="gas">기체 +0.0 mL</div>
           <button class="chip icon" id="sound" type="button" aria-label="소리 끄기">🔊</button>
         </div>
-        <div class="pop-count" id="popCount" hidden>터뜨린 기포 0개</div>
+        <div class="hud2">
+          <div class="chip small" id="bubbleCount" hidden>기포 0개 × 0.05 mL = 0.00 mL</div>
+          <div class="pop-count" id="popCount" hidden>터뜨린 기포 0개</div>
+        </div>
         <p class="hint" id="hint">반죽을 손가락으로 눌러 보세요!</p>
         <div class="progress" id="progress"><div id="progressBar"></div></div>
       </div>
@@ -100,6 +103,7 @@
         <dl class="result-grid">
           <div><dt>반죽</dt><dd id="rRecipe">설탕 20% · 발효 30분</dd></div>
           <div><dt>예상 기체 증가량</dt><dd id="rGas">약 1.6 mL</dd></div>
+          <div><dt>올라온 기포</dt><dd id="rBubbles">32개</dd></div>
           <div><dt>부풀기 지수</dt><dd id="rScore">50 / 100</dd></div>
         </dl>
         <div class="meter"><div id="rMeter"></div></div>
@@ -129,7 +133,8 @@
         <li><b>30%가 20%보다 덜 부풀어요.</b> 40분 기록은 20%가 약 3.2 mL, 30%가 약 2.6 mL였어요. 설탕이 너무 진하면 삼투 때문에 효모 세포에서 물이 빠져나가 활동이 둔해질 수 있다는 것이 가능한 설명 중 하나예요. 이번 실험에서 효모 세포 상태를 직접 확인하지는 않았어요.</li>
         <li><b>농도 사이 예측이 더 부정확해요.</b> 한 시점을 빼고 앞뒤 시간으로 다시 계산했을 때 평균 오차는 약 0.08 mL였어요. 반면 20% 자료를 숨기고 10%와 30%로 추정했을 때는 평균 오차가 약 0.81 mL였어요. 15%나 25% 같은 예측값은 직접 측정해야 확인할 수 있어요.</li>
         <li><b>농도마다 한 번씩만 실험했어요.</b> 다시 실험해도 같은 순서가 나올지는 아직 확인하지 못했어요. 예측 범위도 실험한 범위(0%, 10~30%, 0~40분)까지만이에요.</li>
-        <li><b>반죽 누르기와 기포 터뜨리기는 재미 요소예요.</b> 예측값에는 영향을 주지 않아요. 기포가 올라오는 빈도는 그 시점의 기체 발생 속도에 맞춰 연출했어요.</li>
+        <li><b>기포 1개 = 기체 0.05 mL예요.</b> 예측한 누적 기체량이 0.05 mL 늘 때마다 기포가 하나씩 올라와서, 기포 수는 발생량에 비례해요(예: 20% · 40분 3.2 mL → 64개, 10% · 40분 0.7 mL → 14개). 기체가 빨리 늘어나는 구간에서는 기포도 빨리 올라와요. 다만 이건 기체량을 세기 쉽게 나눈 단위예요. 실제 반죽에서는 효모가 만든 CO₂가 반죽할 때 생긴 작은 기포 속으로 들어가 그 기포를 키우는 방식으로 부풀어요.</li>
+        <li><b>반죽 누르기와 기포 터뜨리기는 재미 요소예요.</b> 터뜨려도 예측값과 올라온 기포 수에는 영향을 주지 않아요. 화면에는 기포가 최대 24개까지 보이고, 넘치면 오래된 것부터 저절로 터지지만 개수는 그대로 세요.</li>
       </ul>
     </section>
   </main>
@@ -139,7 +144,7 @@
     <p>예측 원리: Google Colab 예측 프로그램(구간별 직선 + 농도 비례 계산)을 JavaScript로 그대로 옮김</p>
   </footer>
 
-  <script src="model.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="model.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

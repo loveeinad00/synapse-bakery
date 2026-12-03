@@ -77,16 +77,7 @@ function predict(sugar, minute) {
   return { value, kind: 'sugar', sugar, minute, low, high, lowD, highD };
 }
 
-// 발효 속도(mL/분): 기포가 얼마나 자주 올라올지 정하는 데만 사용 (화면 연출용)
-function rateAt(sugar, minute) {
-  const a = Math.max(0, minute - 1), b = Math.min(40, minute + 1);
-  if (b <= a) return 0;
-  const pa = predict(sugar, a), pb = predict(sugar, b);
-  if (!pa || !pb) return 0;
-  return Math.max(0, (pb.value - pa.value) / (b - a));
-}
-
 // 브라우저와 Node(검증용) 양쪽에서 쓰기
 if (typeof module !== 'undefined') {
-  module.exports = { TIMES, READINGS, MEASURED_SUGARS, MAX_RECORDED, between, atTime, atTimeDetail, predict, rateAt, inRange };
+  module.exports = { TIMES, READINGS, MEASURED_SUGARS, MAX_RECORDED, between, atTime, atTimeDetail, predict, inRange };
 }

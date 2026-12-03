@@ -160,9 +160,16 @@ h1, h2 { font-family: "Jua", "Pretendard Variable", sans-serif; font-weight: 400
   padding: 4px 10px;
   color: inherit;
 }
-.pop-count {
+.hud2 {
   position: absolute;
-  top: 46px; left: 10px;
+  top: 46px; left: 10px; right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+.chip.small { font-size: 12px; padding: 4px 10px; }
+.pop-count {
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--accent);
