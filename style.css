@@ -69,7 +69,7 @@ h1, h2 { font-family: "Jua", "Pretendard Variable", sans-serif; font-weight: 400
 
 @media (min-width: 960px) {
   .layout { grid-template-columns: 1.25fr 1fr; }
-  .stage-card { position: sticky; top: 16px; align-self: start; }
+  .layout > * { align-self: start; }  /* 카드가 옆 카드 높이에 맞춰 늘어나 빈 공간이 생기지 않게 */
   .chart-card, .calc-card, .notes { grid-column: span 1; }
 }
 

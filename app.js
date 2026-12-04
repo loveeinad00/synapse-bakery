@@ -162,7 +162,7 @@ function geom() {
   const bd = H * 0.17;                          // 그릇 깊이
   const ry = bw * 0.17;                         // 입구 타원 세로 반지름
   const doughHW = bw * (0.9 + 0.12 * state.rise);
-  const domeH = H * 0.06 + state.rise * H * 0.29; // 반죽이 그릇 위로 솟은 높이
+  const domeH = Math.max(H * 0.06, ry * 1.5) + state.rise * H * 0.29; // 반죽이 그릇 위로 솟은 높이
   return { cx, rimY, bw, bd, ry, doughHW, domeH, tableY: rimY + bd };
 }
 
