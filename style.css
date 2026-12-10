@@ -194,19 +194,6 @@ h1, h2 { font-family: "Jua", "Pretendard Variable", sans-serif; font-weight: 400
   pointer-events: none;
   transition: opacity .3s;
 }
-.progress {
-  position: absolute;
-  left: 0; right: 0; top: 0;
-  height: 4px;
-  background: transparent;
-}
-#progressBar {
-  height: 100%;
-  width: 0;
-  background: linear-gradient(90deg, #f4a259, var(--accent));
-  transition: width .1s linear;
-}
-
 .actions {
   display: flex;
   gap: 8px;
@@ -226,7 +213,6 @@ h1, h2 { font-family: "Jua", "Pretendard Variable", sans-serif; font-weight: 400
 .btn:active:not(:disabled) { transform: scale(0.97); }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
 .btn.primary { background: var(--accent); color: #fff; box-shadow: 0 4px 0 var(--accent-dark); }
-.btn.oven { background: #4a3a33; color: #ffd9a8; box-shadow: 0 4px 0 #2b201b; }
 .btn.ghost { flex: 0 0 auto; padding: 0 16px; background: #f3e7d8; color: var(--ink-soft); }
 
 /* ---------- 설정 ---------- */

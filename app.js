@@ -15,17 +15,15 @@ const minuteInput = $('minute');
 const state = {
   sugar: 20,
   minute: 30,
-  phase: 'idle',       // idle → fermenting → proofed → baking → baked
+  phase: 'idle',       // idle → fermenting → proofed
   simTime: 0,          // 애니메이션 속 발효 시간(분)
   rise: 0,             // 화면에 보이는 부푼 정도 (0~1)
-  bake: 0,             // 굽기 진행 (0~1)
   pops: 0,
   emitted: 0,          // 지금까지 올라온 기포 수
   sound: true,
 };
 
 const FERMENT_SECONDS_FOR_40MIN = 6;   // 40분 발효를 6초 타임랩스로
-const BAKE_SECONDS = 3.6;
 const BUBBLE_ML = 0.05;       // 기포 1개 = 기체 0.05 mL (기포 수가 누적 발생량에 정확히 비례)
 const MAX_ON_SCREEN = 24;     // 화면에 동시에 보이는 기포 수 (넘으면 오래된 것부터 저절로 터짐, 개수는 그대로 셈)
 
@@ -93,22 +91,6 @@ function playSquish() {
   osc.connect(gain).connect(audio.destination);
   osc.start(t);
   osc.stop(t + 0.21);
-}
-function playDing() {
-  if (!state.sound || !audio) return;
-  const t = audio.currentTime;
-  [880, 1320].forEach((f, i) => {
-    const osc = audio.createOscillator();
-    const gain = audio.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = f;
-    gain.gain.setValueAtTime(0.0001, t + i * 0.12);
-    gain.gain.exponentialRampToValueAtTime(0.2, t + i * 0.12 + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.8);
-    osc.connect(gain).connect(audio.destination);
-    osc.start(t + i * 0.12);
-    osc.stop(t + i * 0.12 + 0.85);
-  });
 }
 function vibrate(ms) { if (navigator.vibrate) { try { navigator.vibrate(ms); } catch (e) { /* 무시 */ } } }
 
@@ -197,7 +179,6 @@ function contourYAt(x, pts) {
 let bubbles = [];     // 표면으로 올라온 기포
 let particles = [];   // 터질 때 튀는 조각
 let floaters = [];    // '톡!' 같은 글자
-let steam = [];       // 구운 빵 김
 
 // 반죽 속 작은 기공 (부풀수록 많이, 크게 보임)
 const pores = Array.from({ length: 46 }, () => ({
@@ -236,7 +217,7 @@ function popBubble(b, byUser, g, pts) {
 }
 
 // =============================================================
-//  입력 (반죽 누르기 / 기포 터뜨리기 / 빵 두드리기)
+//  입력 (반죽 누르기 / 기포 터뜨리기)
 // =============================================================
 function localPoint(e) {
   const r = canvas.getBoundingClientRect();
@@ -248,8 +229,6 @@ canvas.addEventListener('pointerdown', (e) => {
   const [x, y] = localPoint(e);
   const g = geom();
 
-  if (state.phase === 'baked') { tapBread(x, y); return; }
-  if (state.phase === 'baking') return;
 
   const pts = contourPoints(g);
   // 1) 기포를 눌렀나? (손가락 크기를 생각해 판정 범위를 넉넉히)
@@ -285,18 +264,6 @@ const release = () => {
 };
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
-
-function tapBread(x, y) {
-  const b = breadBox();
-  if (x > b.x - b.w / 2 && x < b.x + b.w / 2 && y > b.top - 10 && y < b.bottom) {
-    for (let i = 0; i < 10; i++) {
-      particles.push({ x, y, vx: rand(-90, 90), vy: rand(-160, -40), life: rand(0.5, 0.9), age: 0, r: rand(1.5, 3), crumb: true });
-    }
-    floaters.push({ x, y: y - 12, text: state.sugar === 0 ? '딱딱!' : '바삭!', age: 0 });
-    playPop(0.6, 0.18);
-    vibrate(6);
-  }
-}
 
 // =============================================================
 //  그리기: 배경
@@ -467,182 +434,11 @@ function drawBubbles(g, pts) {
   }
 }
 
-// =============================================================
-//  그리기: 오븐과 완성된 빵
-// =============================================================
-function finalRise() {
-  const p = predict(state.sugar, state.minute);
-  return p ? clamp(p.value / MAX_RECORDED, 0, 1) : 0;
-}
-
-function loafPath(cx, bottom, w, h) {
-  // 반타원 모양 빵 (바닥은 살짝 안으로 말림)
-  const p = new Path2D();
-  p.moveTo(cx - w / 2 + 6, bottom);
-  p.quadraticCurveTo(cx - w / 2 - 2, bottom, cx - w / 2, bottom - Math.min(10, h * 0.3));
-  p.ellipse(cx, bottom - Math.min(10, h * 0.3), w / 2, h - Math.min(10, h * 0.3), 0, Math.PI, Math.PI * 2, false);
-  p.quadraticCurveTo(cx + w / 2 + 2, bottom, cx + w / 2 - 6, bottom);
-  p.closePath();
-  return p;
-}
-
-function drawLoaf(cx, bottom, w, h, browned, time) {
-  const path = loafPath(cx, bottom, w, h);
-  const dough = '#f6dfb6';
-  const crustTop = state.sugar === 0 ? '#c99556' : '#a95a22';
-  const crustSide = state.sugar === 0 ? '#ddb27a' : '#d08b45';
-  const grad = ctx.createLinearGradient(0, bottom - h, 0, bottom);
-  grad.addColorStop(0, mixColor(dough.slice(1), crustTop.slice(1), browned));
-  grad.addColorStop(1, mixColor(dough.slice(1), crustSide.slice(1), browned));
-  ctx.fillStyle = grad;
-  ctx.fill(path);
-  ctx.strokeStyle = `rgba(120, 60, 20, ${0.25 + browned * 0.35})`;
-  ctx.lineWidth = 2;
-  ctx.stroke(path);
-
-  // 칼집 (부푼 빵일수록 벌어짐)
-  if (h > 30) {
-    const open = 2 + browned * (2 + state.rise * 5);
-    for (let k = -1; k <= 1; k++) {
-      const u = k * 0.38;
-      const x = cx + (w / 2) * u;
-      const y = bottom - h * Math.sqrt(1 - u * u) + Math.max(6, h * 0.13);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(-0.5);
-      ctx.fillStyle = mixColor('f6dfb6', 'f2c98a', browned);
-      ctx.beginPath(); ctx.ellipse(0, 0, Math.min(26, w * 0.09), open, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-  }
-  // 광택
-  ctx.fillStyle = `rgba(255,255,255,${0.12 + browned * 0.12})`;
-  ctx.beginPath();
-  ctx.ellipse(cx - w * 0.2, bottom - h * 0.8, w * 0.12, Math.max(3, h * 0.07), -0.3, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function breadBox() {
-  const g = geom();
-  const r = state.rise;
-  const w = Math.min(W * 0.66, 330);
-  const h = 22 + r * H * 0.4;
-  return { x: g.cx, bottom: g.tableY + 6, w, h, top: g.tableY + 6 - h };
-}
-
-function drawOven(g, t, time) {
-  const ox = W * 0.08, oy = H * 0.17, ow = W * 0.84, oh = g.tableY - oy + 4;
-  // 몸체
-  ctx.fillStyle = '#3d3532';
-  roundRect(ox, oy, ow, oh, 18); ctx.fill();
-  ctx.fillStyle = '#4c4340';
-  roundRect(ox + 6, oy + 6, ow - 12, oh * 0.16, 12); ctx.fill();
-  // 다이얼과 표시창
-  ctx.fillStyle = '#1e1a19';
-  roundRect(ox + ow * 0.36, oy + oh * 0.04, ow * 0.28, oh * 0.1, 6); ctx.fill();
-  ctx.fillStyle = '#ffb259';
-  ctx.font = `700 ${Math.max(12, oh * 0.06)}px Pretendard Variable, sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const left = Math.ceil(BAKE_SECONDS * (1 - t));
-  ctx.fillText(t < 1 ? `굽는 중 ${left}` : '완성!', ox + ow * 0.5, oy + oh * 0.09);
-  [0.17, 0.83].forEach((fx, i) => {
-    const kx = ox + ow * fx, ky = oy + oh * 0.09;
-    ctx.fillStyle = '#d9d2cd';
-    ctx.beginPath(); ctx.arc(kx, ky, oh * 0.045, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#3d3532'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(kx, ky);
-    const ang = -Math.PI / 2 + (i ? t * 2.5 : 1.2);
-    ctx.lineTo(kx + Math.cos(ang) * oh * 0.035, ky + Math.sin(ang) * oh * 0.035); ctx.stroke();
-  });
-  // 유리창
-  const wx = ox + ow * 0.08, wy = oy + oh * 0.24, ww = ow * 0.84, wh = oh * 0.66;
-  const heat = clamp(t * 1.6, 0, 1);
-  const glass = ctx.createLinearGradient(0, wy, 0, wy + wh);
-  glass.addColorStop(0, mixColor('2a2321', 'b8501c', heat * 0.75));
-  glass.addColorStop(1, mixColor('1c1716', '7a3212', heat * 0.75));
-  ctx.fillStyle = glass;
-  roundRect(wx, wy, ww, wh, 12); ctx.fill();
-
-  ctx.save();
-  roundRect(wx, wy, ww, wh, 12); ctx.clip();
-  // 열선
-  const glow = 0.5 + 0.5 * Math.sin(time * 8);
-  ctx.strokeStyle = `rgba(255, ${Math.round(90 + glow * 60)}, 40, ${0.35 + heat * 0.6})`;
-  ctx.lineWidth = 3;
-  [wy + 10, wy + wh - 10].forEach((yy) => {
-    ctx.beginPath();
-    for (let x = wx + 10; x <= wx + ww - 10; x += 12) {
-      const y = yy + (((x - wx) / 12) % 2 < 1 ? -4 : 4);
-      if (x === wx + 10) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  });
-  // 철판과 빵
-  const trayY = wy + wh - 24;
-  ctx.fillStyle = '#6b6461';
-  ctx.fillRect(wx + 14, trayY, ww - 28, 5);
-  const maxH = wh - 52;
-  const lw = Math.min(ww * 0.6, 260);
-  const lh = Math.min(maxH, 16 + state.rise * maxH * 0.85);
-  drawLoaf(wx + ww / 2, trayY, lw, lh, clamp(t * 1.1, 0, 1), time);
-  // 유리 반사
-  ctx.fillStyle = 'rgba(255,255,255,0.07)';
-  ctx.beginPath();
-  ctx.moveTo(wx + ww * 0.1, wy); ctx.lineTo(wx + ww * 0.3, wy); ctx.lineTo(wx + ww * 0.1, wy + wh); ctx.lineTo(wx - ww * 0.1, wy + wh);
-  ctx.fill();
-  ctx.restore();
-  ctx.strokeStyle = '#2a2422'; ctx.lineWidth = 4;
-  roundRect(wx, wy, ww, wh, 12); ctx.stroke();
-  // 손잡이
-  ctx.fillStyle = '#bdb4ae';
-  roundRect(ox + ow * 0.25, wy - 10, ow * 0.5, 6, 3); ctx.fill();
-}
-
-function drawBaked(g, time) {
-  const b = breadBox();
-  // 도마
-  ctx.fillStyle = 'rgba(70, 35, 10, 0.25)';
-  ctx.beginPath(); ctx.ellipse(b.x, b.bottom + 8, b.w * 0.62, 14, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#e2b07a';
-  ctx.beginPath(); ctx.ellipse(b.x, b.bottom + 4, b.w * 0.6, 13, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#d29a60';
-  ctx.beginPath(); ctx.ellipse(b.x, b.bottom + 6, b.w * 0.6, 11, 0, 0, Math.PI); ctx.fill();
-  drawLoaf(b.x, b.bottom, b.w, b.h, 1, time);
-
-  // 모락모락 김
-  if (Math.random() < 0.12 && steam.length < 10) {
-    steam.push({ x: b.x + rand(-b.w * 0.3, b.w * 0.3), y: b.top + 6, age: 0, life: rand(1.6, 2.6), phase: rand(0, 6) });
-  }
-  ctx.lineCap = 'round';
-  for (const s of steam) {
-    const k = s.age / s.life;
-    ctx.strokeStyle = `rgba(255,255,255,${0.55 * Math.sin(Math.PI * k)})`;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    for (let j = 0; j <= 10; j++) {
-      const yy = s.y - k * 60 - j * 4;
-      const xx = s.x + Math.sin(s.phase + j * 0.6 + time * 2) * 5;
-      if (j === 0) ctx.moveTo(xx, yy); else ctx.lineTo(xx, yy);
-    }
-    ctx.stroke();
-  }
-}
-
-function roundRect(x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
 function drawEffects(dt) {
   for (const p of particles) {
     p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt;
     const a = 1 - p.age / p.life;
-    ctx.fillStyle = p.crumb ? `rgba(190, 120, 55, ${a})` : `rgba(255, 248, 232, ${a})`;
+    ctx.fillStyle = `rgba(255, 248, 232, ${a})`;
     ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
   }
   particles = particles.filter((p) => p.age < p.life);
@@ -677,14 +473,9 @@ function frame(now) {
     }
     updateHud();
   }
-  if (state.phase === 'baking') {
-    state.bake += dt / BAKE_SECONDS;
-    if (state.bake >= 1) { state.bake = 1; setPhase('baked'); }
-    $('progressBar').style.width = `${state.bake * 100}%`;
-  }
 
   // --- 부푼 정도: 예측값을 향해 부드럽게 ---
-  if (state.phase === 'idle' || state.phase === 'fermenting' || state.phase === 'proofed') {
+  {
     const p = predict(state.sugar, Math.round(state.simTime * 100) / 100);
     const target = p ? clamp(p.value / MAX_RECORDED, 0, 1) : 0;
     state.rise += (target - state.rise) * Math.min(1, dt * 6);
@@ -711,23 +502,15 @@ function frame(now) {
   }
   // 화면이 기포로 꽉 차면 가장 오래된 기포부터 저절로 터진다 (올라온 개수 집계에는 영향 없음)
   while (bubbles.length > MAX_ON_SCREEN) popBubble(bubbles[0], false, g, pts);
-  for (const s of steam) s.age += dt;
-  steam = steam.filter((s) => s.age < s.life);
 
   // --- 그리기 ---
   ctx.clearRect(0, 0, W, H);
   drawRoom(g);
-  if (state.phase === 'baking') {
-    drawOven(g, state.bake, time);
-  } else if (state.phase === 'baked') {
-    drawBaked(g, time);
-  } else {
-    drawBowlBack(g);
-    drawDough(g, pts, time);
-    drawBowlFront(g);
-    drawBubbles(g, pts);
-    if (press.active) drawFinger(g, pts);
-  }
+  drawBowlBack(g);
+  drawDough(g, pts, time);
+  drawBowlFront(g);
+  drawBubbles(g, pts);
+  if (press.active) drawFinger(g, pts);
   drawEffects(dt);
 
   requestAnimationFrame(frame);
@@ -738,25 +521,20 @@ function frame(now) {
 // =============================================================
 function setPhase(phase) {
   state.phase = phase;
-  const btnF = $('btnFerment'), btnB = $('btnBake');
+  const btnF = $('btnFerment');
   const steps = document.querySelectorAll('#steps li');
-  const stepNo = { idle: 1, fermenting: 2, proofed: 2, baking: 3, baked: 3 }[phase];
+  const stepNo = { idle: 1, fermenting: 2, proofed: 3 }[phase];
   steps.forEach((li) => {
     const n = Number(li.dataset.step);
     li.classList.toggle('on', n === stepNo);
-    li.classList.toggle('done', n < stepNo || (phase === 'baked' && n === 3));
+    li.classList.toggle('done', n < stepNo || (phase === 'proofed' && n === 3));
   });
 
-  btnF.disabled = phase === 'fermenting' || phase === 'baking';
-  btnB.disabled = phase !== 'proofed';
-  btnF.textContent = { idle: '발효 시작', fermenting: '발효 중…', proofed: '다시 발효', baking: '굽는 중…', baked: '새 반죽으로' }[phase];
-  btnB.textContent = phase === 'baked' ? '완성!' : '오븐에 굽기';
+  btnF.disabled = phase === 'fermenting';
+  btnF.textContent = { idle: '발효 시작', fermenting: '발효 중…', proofed: '다시 발효' }[phase];
 
-  $('progress').style.display = phase === 'baking' ? 'block' : 'none';
-  $('popCount').hidden = state.pops === 0 || phase === 'baking' || phase === 'baked';
-  if (phase === 'baking') { bubbles = []; $('progressBar').style.width = '0%'; }
-  if (phase === 'proofed') playPop(1.6, 0.12);
-  if (phase === 'baked') { playDing(); showResult(); }
+  $('popCount').hidden = state.pops === 0;
+  if (phase === 'proofed') { playPop(1.6, 0.12); showResult(); }
   if (phase === 'idle') { $('resultCard').hidden = true; }
   updateHint();
   updateHud();
@@ -765,8 +543,7 @@ function setPhase(phase) {
 function resetDough() {
   state.simTime = 0;
   state.emitted = 0;
-  state.bake = 0;
-  bubbles = []; particles = []; floaters = []; steam = [];
+  bubbles = []; particles = []; floaters = [];
   springOffset.fill(0); springVel.fill(0);
   setPhase('idle');
 }
@@ -776,11 +553,6 @@ $('btnFerment').addEventListener('click', () => {
   resetDough();
   setPhase('fermenting');
   if (state.minute === 0) setPhase('proofed');
-});
-$('btnBake').addEventListener('click', () => {
-  ensureAudio();
-  state.rise = finalRise();
-  setPhase('baking');
 });
 $('btnReset').addEventListener('click', () => {
   state.pops = 0;
@@ -808,20 +580,18 @@ function updateHint() {
   const msg = {
     idle: '반죽을 눌러 보고, ‘발효 시작’을 눌러 부풀려 보세요',
     fermenting: state.sugar === 0 ? '설탕이 없는 대조군… 기체가 거의 생기지 않아요' : '기체 0.05 mL마다 기포 1개! 톡 눌러서 터뜨려 보세요',
-    proofed: state.sugar === 0 ? '대조군 실험에서는 40분 동안 눈에 띄는 변화가 없었어요' : '발효 완료! 반죽을 누르고 기포를 터뜨리거나, 오븐에 구워 보세요',
-    baking: '오븐에서 굽는 중…',
-    baked: '완성! 빵을 톡톡 두드려 보세요',
+    proofed: state.sugar === 0 ? '대조군 실험에서는 40분 동안 눈에 띄는 변화가 없었어요' : '발효 완료! 반죽을 누르고 기포를 터뜨려 보세요',
   }[state.phase];
   $('hint').textContent = msg;
 }
 
 function updateHud() {
-  const t = state.phase === 'baking' || state.phase === 'baked' ? state.minute : state.simTime;
+  const t = state.simTime;
   const p = predict(state.sugar, Math.round(t * 100) / 100);
   $('clock').textContent = `발효 ${Math.floor(t)}분`;
   $('gas').textContent = `기체 +${fmt1(p ? p.value : 0)} mL`;
   $('bubbleCount').textContent = `기포 ${state.emitted}개 × 0.05 mL = ${fmt2(state.emitted * BUBBLE_ML)} mL`;
-  $('bubbleCount').hidden = state.phase === 'idle' || state.phase === 'baking' || state.phase === 'baked';
+  $('bubbleCount').hidden = state.phase === 'idle';
 }
 
 // =============================================================
@@ -986,11 +756,11 @@ function showResult() {
   const p = predict(state.sugar, state.minute);
   const score = Math.round(clamp(p.value / MAX_RECORDED, 0, 1) * 100);
   let name;
-  if (p.value < 0.05) name = '납작한 무발효 빵';
-  else if (score < 25) name = '살짝 부푼 빵';
-  else if (score < 50) name = '보통 빵';
-  else if (score < 80) name = '폭신한 빵';
-  else name = '빵빵한 최고의 빵';
+  if (p.value < 0.05) name = '거의 안 부푼 반죽';
+  else if (score < 25) name = '살짝 부푼 반죽';
+  else if (score < 50) name = '적당히 부푼 반죽';
+  else if (score < 80) name = '잘 부푼 반죽';
+  else name = '빵빵하게 부푼 반죽';
 
   // 같은 시간이라면 몇 %가 가장 많이 부풀었을까? (10~30%, 1% 단위)
   let bestSugar = 10, bestV = -1;
@@ -1011,7 +781,7 @@ function showResult() {
   if (state.minute === 0) note += '발효를 하지 않아 기체가 생기지 않았어요.';
   else if (bestV <= 0.0001) note += `${state.minute}분에는 아직 어떤 농도에서도 기체가 거의 늘지 않았어요.`;
   else note += `같은 ${state.minute}분이라면 이 모델에서는 설탕 ${bestSugar}%일 때 가장 많이 부풀어요(약 ${fmt1(bestV)} mL).`;
-  note += ' 실제 오븐에서는 열 때문에 기체가 더 팽창하지만, 화면 속 빵 크기는 발효 단계의 기체량만 반영했어요.';
+  note += ' 화면 속 반죽 크기는 발효 단계에서 측정한 기체량만 반영했고, 굽기는 다루지 않아요.';
   $('rNote').textContent = note;
 
   const card = $('resultCard');
