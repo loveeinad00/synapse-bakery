@@ -45,8 +45,11 @@ window.addEventListener('resize', resize);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (a, b) => a + Math.random() * (b - a);
-const fmt1 = (v) => v.toFixed(1);
-const fmt2 = (v) => v.toFixed(2);
+// 반올림(사사오입). 컴퓨터 계산의 아주 작은 오차가 반올림에 영향을 주지 않게 1e-9를 더한다 (Colab과 같은 방식)
+const fmt1 = (v) => (Math.floor(v * 10 + 0.5 + 1e-9) / 10).toFixed(1);
+const fmt2 = (v) => (Math.floor(v * 100 + 0.5 + 1e-9) / 100).toFixed(2);
+// 실험값은 소수 첫째 자리, 계산·예측값은 소수 둘째 자리까지
+const valueText = (p) => (p.kind === 'measured' ? `${fmt1(p.value)} mL` : `약 ${fmt2(p.value)} mL`);
 function mixColor(c1, c2, t) {
   const a = c1.match(/\w\w/g).map((h) => parseInt(h, 16));
   const b = c2.match(/\w\w/g).map((h) => parseInt(h, 16));
@@ -476,8 +479,7 @@ function frame(now) {
 
   // --- 부푼 정도: 예측값을 향해 부드럽게 ---
   {
-    const p = predict(state.sugar, Math.round(state.simTime * 100) / 100);
-    const target = p ? clamp(p.value / MAX_RECORDED, 0, 1) : 0;
+    const target = clamp(graphValue(state.sugar, state.simTime) / MAX_SCALE, 0, 1);
     state.rise += (target - state.rise) * Math.min(1, dt * 6);
   }
 
@@ -489,7 +491,7 @@ function frame(now) {
   //     기포 수 = floor(예측 누적 기체량 ÷ 0.05) 이므로 발생량에 비례한다.
   //     발효가 끝나면(proofed) 기체가 더 늘지 않으므로 새 기포도 생기지 않는다.
   if (state.phase === 'fermenting' || state.phase === 'proofed') {
-    const v = predict(state.sugar, state.simTime)?.value || 0;
+    const v = graphValue(state.sugar, state.simTime);
     const target = Math.floor(v / BUBBLE_ML + 1e-6);
     let added = false;
     while (state.emitted < target) { state.emitted++; spawnBubble(); added = true; }
@@ -587,9 +589,8 @@ function updateHint() {
 
 function updateHud() {
   const t = state.simTime;
-  const p = predict(state.sugar, Math.round(t * 100) / 100);
   $('clock').textContent = `발효 ${Math.floor(t)}분`;
-  $('gas').textContent = `기체 +${fmt1(p ? p.value : 0)} mL`;
+  $('gas').textContent = `기체 +${fmt1(graphValue(state.sugar, t))} mL`;
   $('bubbleCount').textContent = `기포 ${state.emitted}개 × 0.05 mL = ${fmt2(state.emitted * BUBBLE_ML)} mL`;
   $('bubbleCount').hidden = state.phase === 'idle';
 }
@@ -609,7 +610,7 @@ function onSettingsChange() {
   $('sugarOut').textContent = `${state.sugar}%`;
   $('minuteOut').textContent = `${state.minute}분`;
   sugarInput.style.setProperty('--fill', `${(state.sugar / 30) * 100}%`);
-  minuteInput.style.setProperty('--fill', `${(state.minute / 40) * 100}%`);
+  minuteInput.style.setProperty('--fill', `${(state.minute / MAX_MINUTE) * 100}%`);
   document.querySelectorAll('.quick').forEach((q) => {
     const cur = q.dataset.target === 'sugar' ? state.sugar : state.minute;
     q.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === cur));
@@ -630,65 +631,105 @@ document.querySelectorAll('.quick button').forEach((b) => {
   });
 });
 
+// 기울기·증가량 표시용
+const signed2 = (v) => { const r = Math.round(v * 100) / 100 + 0; return (r >= 0 ? '+' : '−') + Math.abs(r).toFixed(2); };
+const avgText = (v) => { const r = (Math.round(v * 10000) / 10000 + 0).toString(); return r.startsWith('-') ? '−' + r.slice(1) : r; };
+
+// 0.2 mL 미만 칸: 숫자로 읽힌 앞뒤 5분 점
+function belowNeighbors(c, minute) {
+  const tbl = MODELS[c].table;
+  let t1 = 0;
+  for (const st of STEP_TIMES) {
+    if (tbl[st] === null) continue;
+    if (st < minute) t1 = st;
+    else if (st > minute) return { t1, v1: tbl[t1], t2: st, v2: tbl[st] };
+  }
+  return null;
+}
+
+function anyBelow(p) {
+  return p.kind === 'below' || (p.lowD && (p.lowD.kind === 'below' || p.highD.kind === 'below'));
+}
+
 function renderReadout() {
   const p = predict(state.sugar, state.minute);
   const badge = $('badge');
-  $('bigValue').textContent = `약 ${fmt1(p.value)} mL`;
+  $('bigValue').textContent = valueText(p);
   badge.className = 'badge';
   let text = '';
-  if (state.sugar === 0) {
-    badge.textContent = '실험값';
-    text = '대조군(설탕 없음)은 40분까지 눈에 띄는 기체 증가가 없었어요.';
-  } else if (p.kind === 'measured') {
-    badge.textContent = '실험값';
-    text = '발효관 사진에서 직접 읽은 값이에요.';
+  const setBadge = (label, cls) => { badge.textContent = label; if (cls) badge.classList.add(cls); };
+  if (p.kind === 'measured') {
+    setBadge('실험값');
+    text = state.sugar === 0 ? '대조군(설탕 없음)은 40분까지 눈에 띄는 기체 증가가 없었어요.' : '발효관 사진에서 직접 읽은 값이에요.';
   } else if (p.kind === 'below') {
-    badge.textContent = '추정값';
-    badge.classList.add('estimate');
-    const d = p.timeDetail;
-    text = `이 시각의 기록은 0.2 mL 미만(눈금 한 칸보다 작음)이라, 숫자로 읽힌 ${d.t1}분과 ${d.t2}분 값 사이를 비례로 계산했어요.`;
-  } else if (p.kind === 'time') {
-    badge.textContent = '예측값';
-    badge.classList.add('predict');
-    const d = p.timeDetail;
-    text = `${state.sugar}% 실험의 ${d.t1}분과 ${d.t2}분 기록 사이를 비례로 계산했어요.`;
+    setBadge('추정값', 'estimate');
+    const d = belowNeighbors(state.sugar, state.minute);
+    text = `이 시각의 기록은 0.2 mL 미만(눈금 한 칸보다 작음)이라, 숫자로 읽힌 ${d.t1}분과 ${d.t2}분 점을 이은 그래프 선 위의 값으로 보여 줘요.`;
+  } else if (p.kind === 'future') {
+    setBadge('예측값(가정)', 'predict');
+    const info = MODELS[state.sugar].info;
+    if (state.sugar === 0) text = '대조군은 40분까지 기울기가 0이라, 이후에도 0 mL로 예측해요.';
+    else if (info.average < 0) text = `실험하지 않은 시간이에요. ${state.sugar}%는 40분까지 기울기가 커지지 않아서(증가량 평균 ${avgText(info.average)}), '기울기는 줄지 않는다'는 가정에 따라 마지막 기울기 ${fmt2(info.segments[info.segments.length - 1].slope)} mL/분을 그대로 유지했어요.`;
+    else text = `실험하지 않은 시간이에요. 40분까지 기울기가 5분마다 평균 ${avgText(info.used)} mL/분씩 커졌고, 이 추세가 계속된다고 가정해 예측했어요.`;
+  } else if (p.kind === 'sugar') {
+    setBadge(anyBelow(p) ? '추정값' : '예측값', anyBelow(p) ? 'estimate' : 'predict');
+    text = `직접 실험하지 않은 농도라 ${p.low}%와 ${p.high}%의 ${state.minute}분 값 사이를 비율로 계산했어요. 농도 사이 예측은 오차가 더 클 수 있어요.`;
+    if (anyBelow(p)) text += ' 이 시각에는 0.2 mL 미만 기록이 섞여 있어, 그래프 선 위의 값으로 계산했어요.';
   } else {
-    badge.textContent = '예측값';
-    badge.classList.add('predict');
-    text = `직접 실험하지 않은 농도라 ${p.low}%와 ${p.high}% 실험값 사이를 계산했어요. 농도 사이 예측은 오차가 더 클 수 있어요.`;
+    setBadge('예측값(가정)', 'predict');
+    text = `실험하지 않은 농도와 시간이에요. ${p.low}%와 ${p.high}%의 ${state.minute}분 예측값 사이를 비율로 계산했어요.`;
   }
   $('explain').textContent = text;
 }
 
 // ---------- 계산 과정 ----------
-function timeStepHTML(sugar, minute, d) {
-  if (d.exact) {
-    return `<div class="step"><b class="tag">시간</b>${sugar}% 실험의 ${minute}분 기록 → <b>${fmt2(d.value)} mL</b> (사진 판독값 그대로)</div>`;
+function oneSugarHTML(d) {
+  const c = d.c, m = d.minute;
+  if (d.kind === 'measured') {
+    return `<div class="step"><b class="tag">기록</b>${c}% 실험의 ${m}분 기록 → <b>${fmt1(d.value)} mL</b> (사진 판독값 그대로)</div>`;
   }
-  const r = (minute - d.t1) / (d.t2 - d.t1);
-  const skipped = TIMES.filter((t) => t > d.t1 && t < d.t2);
-  const note = skipped.length ? `<br><small>${skipped.join('·')}분 칸은 0.2 mL 미만이라 건너뛰고, 숫자로 읽힌 앞뒤 점을 썼어요.</small>` : '';
-  return `<div class="step"><b class="tag">시간</b>${sugar}%에서 ${minute}분은 ${d.t1}분(${fmt2(d.v1)} mL)과 ${d.t2}분(${fmt2(d.v2)} mL) 사이${note}
-    <span class="formula">r = (${minute} − ${d.t1}) ÷ (${d.t2} − ${d.t1}) = ${fmt2(r)}</span>
-    <span class="formula">V = ${fmt2(d.v1)} + ${fmt2(r)} × (${fmt2(d.v2)} − ${fmt2(d.v1)}) = ${fmt2(d.value)} mL</span></div>`;
+  if (d.kind === 'below') {
+    const n = belowNeighbors(c, m);
+    return `<div class="step"><b class="tag">추정</b>${c}%의 ${m}분 기록은 0.2 mL 미만이라, 숫자로 읽힌 ${n.t1}분(${fmt1(n.v1)} mL)과 ${n.t2}분(${fmt1(n.v2)} mL)을 이은 선 위의 값을 써요.
+      <span class="formula">V = ${fmt1(n.v1)} + (${m} − ${n.t1}) ÷ (${n.t2} − ${n.t1}) × (${fmt1(n.v2)} − ${fmt1(n.v1)}) = ${fmt2(d.value)} mL</span></div>`;
+  }
+  // future: 기울기 → 증가량 평균 → 5분씩 앞으로
+  const model = MODELS[c], info = model.info;
+  if (c === 0) {
+    return `<div class="step"><b class="tag">예측</b>대조군 0%는 40분까지 모든 구간의 기울기가 0이라, ${m}분도 <b>0 mL</b>로 예측해요.</div>`;
+  }
+  const segs = info.segments.map((g) => `${g.t1}~${g.t2}분 ${fmt2(g.slope)}`).join(', ');
+  const sum = info.changes.reduce((a, b) => a + b, 0);
+  let html = `<div class="step"><b class="tag">①</b>${c}%의 5분 구간 기울기(mL/분): ${segs}</div>`;
+  html += `<div class="step"><b class="tag">②</b>기울기 증가량: ${info.changes.map(signed2).join(', ')}
+    <span class="formula">평균 = ${signed2(sum).replace('+', '')} ÷ ${info.changes.length} = ${avgText(info.average)} mL/분</span>`;
+  if (info.average < 0) html += `<small>평균이 음수라 '기울기는 줄지 않는다'는 가정에 따라 0으로 보고, 마지막 기울기를 그대로 유지해요.</small>`;
+  html += `</div>`;
+  const lastSlope = info.segments[info.segments.length - 1].slope;
+  let rows = `<div class="step"><b class="tag">③</b>40분(${fmt1(READINGS[c][8])} mL)부터 5분씩: 다음 기울기 = 앞 기울기 + ${avgText(info.used)}`;
+  let prev = lastSlope;
+  for (const st of model.steps) {
+    if (st.t2 > m) break;
+    rows += `<span class="formula">${st.t1}~${st.t2}분: 기울기 ${fmt2(prev)} + ${avgText(info.used)} = ${fmt2(st.slope)} → ${fmt2(st.before)} + ${fmt2(st.slope)} × 5 = ${fmt2(st.after)} mL</span>`;
+    prev = st.slope;
+  }
+  return html + rows + `</div>`;
 }
 
 function renderCalc() {
   const p = predict(state.sugar, state.minute);
   let html = '';
-  if (state.sugar === 0) {
-    html = `<div class="step"><b class="tag">대조군</b>설탕을 넣지 않은 관은 40분까지 눈에 띄는 변화가 없어 모든 시각을 0 mL로 기록했어요.</div>`;
-  } else if (p.kind !== 'sugar') {
-    html = timeStepHTML(state.sugar, state.minute, p.timeDetail);
+  if (p.detail) {
+    html = oneSugarHTML(p.detail);
   } else {
-    html += `<p style="margin:0;font-size:14px;color:var(--ink-soft)">${state.sugar}%는 측정하지 않은 농도라 <b>두 번의 비례 계산</b>을 해요.</p>`;
-    html += `<div class="step" style="background:none;padding:0;font-weight:700">① 이웃한 두 농도에서 ${state.minute}분 값 구하기</div>`;
-    html += timeStepHTML(p.low, state.minute, p.lowD);
-    html += timeStepHTML(p.high, state.minute, p.highD);
-    html += `<div class="step"><b class="tag">농도</b>② ${p.low}%와 ${p.high}% 사이에서 ${state.sugar}%의 위치로 비례 계산
+    html += `<p style="margin:0;font-size:14px;color:var(--ink-soft)">${state.sugar}%는 측정하지 않은 농도라, 양옆 농도의 값을 먼저 구한 뒤 <b>비율로 섞어요</b>.</p>`;
+    html += `<div class="step" style="background:none;padding:0;font-weight:700">이웃한 두 농도(${p.low}%, ${p.high}%)의 ${state.minute}분 값</div>`;
+    html += oneSugarHTML(p.lowD);
+    html += oneSugarHTML(p.highD);
+    html += `<div class="step"><b class="tag">농도</b>${p.low}%와 ${p.high}% 사이에서 ${state.sugar}%의 위치로 비율 계산
       <span class="formula">V = ${fmt2(p.lowD.value)} + (${state.sugar} − ${p.low}) ÷ (${p.high} − ${p.low}) × (${fmt2(p.highD.value)} − ${fmt2(p.lowD.value)}) = ${fmt2(p.value)} mL</span></div>`;
   }
-  html += `<div class="step final">화면 표시: 약 ${fmt1(p.value)} mL <small>(소수 첫째 자리까지 반올림)</small></div>`;
+  html += `<div class="step final">화면 표시: ${valueText(p)} <small>(${p.kind === 'measured' ? '실험값은 소수 첫째 자리' : '계산값은 소수 셋째 자리에서 반올림'})</small></div>`;
   $('calcSteps').innerHTML = html;
 }
 
@@ -696,65 +737,80 @@ function renderCalc() {
 const COLORS = { 0: '#a89a90', 10: '#e8b04a', 20: '#d2691e', 30: '#8e2f2f' };
 function renderChart() {
   const svg = $('chart');
-  const L = 40, R = 344, T = 14, B = 210;
-  const xs = (t) => L + (t / 40) * (R - L);
-  const ys = (v) => B - (v / 3.5) * (B - T);
+  const L = 40, R = 344, T = 14, B = 210, YMAX = 9;
+  const xs = (t) => L + (t / MAX_MINUTE) * (R - L);
+  const ys = (v) => B - (v / YMAX) * (B - T);
   let s = '';
+  // 예측 구간 배경
+  s += `<rect x="${xs(LAST_MEASURED)}" y="${T}" width="${xs(MAX_MINUTE) - xs(LAST_MEASURED)}" height="${B - T}" fill="#eef2f7"/>`;
+  s += `<text x="${(xs(LAST_MEASURED) + xs(MAX_MINUTE)) / 2}" y="${T + 13}" font-size="10" font-weight="700" fill="#3f6f9e" text-anchor="middle">예측 (가정)</text>`;
   // 격자
-  for (let v = 0; v <= 3.5; v += 0.5) {
+  for (let v = 0; v <= YMAX; v += 1) {
     s += `<line x1="${L}" x2="${R}" y1="${ys(v)}" y2="${ys(v)}" stroke="#efe3d3" stroke-width="1"/>`;
-    s += `<text x="${L - 6}" y="${ys(v) + 4}" font-size="10" fill="#9a8373" text-anchor="end">${v.toFixed(1)}</text>`;
+    s += `<text x="${L - 6}" y="${ys(v) + 4}" font-size="10" fill="#9a8373" text-anchor="end">${v}</text>`;
   }
-  TIMES.forEach((t) => { s += `<text x="${xs(t)}" y="${B + 15}" font-size="10" fill="#9a8373" text-anchor="middle">${t}</text>`; });
+  for (let t = 0; t <= MAX_MINUTE; t += 10) s += `<text x="${xs(t)}" y="${B + 15}" font-size="10" fill="#9a8373" text-anchor="middle">${t}</text>`;
   s += `<text x="${(L + R) / 2}" y="${B + 32}" font-size="11" fill="#7a6152" text-anchor="middle">발효 시간 (분)</text>`;
   s += `<text x="12" y="${(T + B) / 2}" font-size="11" fill="#7a6152" text-anchor="middle" transform="rotate(-90 12 ${(T + B) / 2})">기체 부피 증가량 (mL)</text>`;
 
   // 내 선택: 세로 안내선
   s += `<line x1="${xs(state.minute)}" x2="${xs(state.minute)}" y1="${T}" y2="${B}" stroke="#e07b39" stroke-dasharray="3 4" stroke-width="1.5"/>`;
 
-  // 실험값 선과 점
+  // 실험값(실선)과 예측값(점선)
   MEASURED_SUGARS.forEach((c) => {
-    const pts = TIMES.map((t, i) => [t, READINGS[c][i]]).filter(([, v]) => v !== null);
+    const tbl = MODELS[c].table;
     const active = c === state.sugar;
-    s += `<polyline fill="none" stroke="${COLORS[c]}" stroke-width="${active ? 3.5 : 2}" stroke-opacity="${active || !MEASURED_SUGARS.includes(state.sugar) ? 1 : 0.45}" points="${pts.map(([t, v]) => `${xs(t)},${ys(v)}`).join(' ')}"/>`;
-    pts.forEach(([t, v]) => { s += `<circle cx="${xs(t)}" cy="${ys(v)}" r="${active ? 3.8 : 2.8}" fill="${COLORS[c]}"/>`; });
+    const op = active || !MEASURED_SUGARS.includes(state.sugar) ? 1 : 0.45;
+    const meas = STEP_TIMES.filter((t) => t <= LAST_MEASURED && tbl[t] !== null).map((t) => [t, tbl[t]]);
+    const fut = STEP_TIMES.filter((t) => t >= LAST_MEASURED).map((t) => [t, tbl[t]]);
+    s += `<polyline fill="none" stroke="${COLORS[c]}" stroke-width="${active ? 3.5 : 2}" stroke-opacity="${op}" points="${meas.map(([t, v]) => `${xs(t)},${ys(v)}`).join(' ')}"/>`;
+    s += `<polyline fill="none" stroke="${COLORS[c]}" stroke-width="${active ? 3.5 : 2}" stroke-opacity="${op}" stroke-dasharray="5 4" points="${fut.map(([t, v]) => `${xs(t)},${ys(v)}`).join(' ')}"/>`;
+    meas.forEach(([t, v]) => { s += `<circle cx="${xs(t)}" cy="${ys(v)}" r="${active ? 3.4 : 2.5}" fill="${COLORS[c]}" fill-opacity="${op}"/>`; });
+    fut.slice(1).forEach(([t, v]) => { s += `<circle cx="${xs(t)}" cy="${ys(v)}" r="${active ? 3.4 : 2.5}" fill="#fff" stroke="${COLORS[c]}" stroke-opacity="${op}" stroke-width="1.5"/>`; });
     TIMES.forEach((t, i) => {
       if (READINGS[c][i] === null) {
-        const off = { 10: -5, 20: 0, 30: 5 }[c];
+        const off = { 10: -4, 20: 0, 30: 4 }[c];
         const x = xs(t) + off, y = B - 4;
-        s += `<path d="M${x - 3.5},${y - 3} L${x + 3.5},${y - 3} L${x},${y + 3} Z" fill="none" stroke="${COLORS[c]}" stroke-width="1.3"/>`;
+        s += `<path d="M${x - 3},${y - 2.5} L${x + 3},${y - 2.5} L${x},${y + 2.5} Z" fill="none" stroke="${COLORS[c]}" stroke-width="1.2"/>`;
       }
     });
   });
 
-  // 측정하지 않은 농도: 예측 곡선
+  // 측정하지 않은 농도: 예측 선
   if (!MEASURED_SUGARS.includes(state.sugar)) {
-    const curve = [];
-    for (let t = 0; t <= 40; t += 1) curve.push(`${xs(t)},${ys(predict(state.sugar, t).value)}`);
-    s += `<polyline fill="none" stroke="#3f6f9e" stroke-width="2.5" stroke-dasharray="6 4" points="${curve.join(' ')}"/>`;
+    const line = STEP_TIMES.map((t) => `${xs(t)},${ys(graphValue(state.sugar, t))}`);
+    s += `<polyline fill="none" stroke="#3f6f9e" stroke-width="2.5" stroke-dasharray="6 4" points="${line.join(' ')}"/>`;
   }
 
   // 내 선택 점
   const p = predict(state.sugar, state.minute);
   const px = xs(state.minute), py = ys(p.value);
-  const measured = p.kind === 'measured' || state.sugar === 0;
+  const measured = p.kind === 'measured';
   s += `<circle cx="${px}" cy="${py}" r="8" fill="${measured ? '#3f8f5a' : '#fff'}" stroke="${measured ? '#fff' : '#3f6f9e'}" stroke-width="3"/>`;
-  const labelX = clamp(px, L + 40, R - 40);
+  const labelX = clamp(px, L + 48, R - 48);
   const labelY = py < T + 30 ? py + 24 : py - 14;
-  s += `<text x="${labelX}" y="${labelY}" font-size="12" font-weight="800" fill="#3d2a1e" text-anchor="middle" stroke="#fffdf8" stroke-width="4" paint-order="stroke">내 반죽 약 ${fmt1(p.value)} mL</text>`;
+  s += `<text x="${labelX}" y="${labelY}" font-size="12" font-weight="800" fill="#3d2a1e" text-anchor="middle" stroke="#fffdf8" stroke-width="4" paint-order="stroke">내 반죽 ${valueText(p)}</text>`;
 
   svg.innerHTML = s;
 
   // 범례
   let lg = MEASURED_SUGARS.map((c) => `<span><i style="background:${COLORS[c]}"></i>${c === 0 ? '대조군 0%' : c + '%'}</span>`).join('');
   if (!MEASURED_SUGARS.includes(state.sugar)) lg += `<span><i style="background:repeating-linear-gradient(90deg,#3f6f9e 0 5px,transparent 5px 8px)"></i>${state.sugar}% 예측</span>`;
+  lg += `<span><i style="background:repeating-linear-gradient(90deg,#7a6152 0 5px,transparent 5px 8px)"></i>점선 = 45~60분 예측</span>`;
   $('legend').innerHTML = lg;
 }
 
 // ---------- 완성 결과 ----------
+function kindLabel(p) {
+  if (p.kind === 'measured') return '실험값';
+  if (p.kind === 'future' || p.kind === 'sugar-future') return '예측값 · 가정';
+  if (anyBelow(p)) return '추정값';
+  return '예측값';
+}
+
 function showResult() {
   const p = predict(state.sugar, state.minute);
-  const score = Math.round(clamp(p.value / MAX_RECORDED, 0, 1) * 100);
+  const score = Math.round(clamp(p.value / MAX_SCALE, 0, 1) * 100);
   let name;
   if (p.value < 0.05) name = '거의 안 부푼 반죽';
   else if (score < 25) name = '살짝 부푼 반죽';
@@ -771,17 +827,18 @@ function showResult() {
 
   $('breadName').textContent = name;
   $('rRecipe').textContent = `설탕 ${state.sugar}% · 발효 ${state.minute}분`;
-  $('rGas').textContent = `약 ${fmt1(p.value)} mL (${p.kind === 'measured' || state.sugar === 0 ? '실험값' : p.kind === 'below' ? '추정값' : '예측값'})`;
+  $('rGas').textContent = `${valueText(p)} (${kindLabel(p)})`;
   $('rScore').textContent = `${score} / 100`;
   $('rBubbles').textContent = `${Math.floor(p.value / BUBBLE_ML + 1e-6)}개 (1개 = 0.05 mL)`;
   $('rMeter').style.width = '0%';
   requestAnimationFrame(() => requestAnimationFrame(() => { $('rMeter').style.width = `${score}%`; }));
 
-  let note = `부풀기 지수는 실험에서 가장 크게 늘어난 값(20% · 40분, 3.2 mL)을 100으로 놓고 비교한 거예요. `;
+  let note = `부풀기 지수는 이 프로그램에서 가장 크게 늘어나는 값(20% · 60분 예측, 약 ${fmt1(MAX_SCALE)} mL)을 100으로 놓고 비교한 거예요. `;
   if (state.minute === 0) note += '발효를 하지 않아 기체가 생기지 않았어요.';
   else if (bestV <= 0.0001) note += `${state.minute}분에는 아직 어떤 농도에서도 기체가 거의 늘지 않았어요.`;
-  else note += `같은 ${state.minute}분이라면 이 모델에서는 설탕 ${bestSugar}%일 때 가장 많이 부풀어요(약 ${fmt1(bestV)} mL).`;
-  note += ' 화면 속 반죽 크기는 발효 단계에서 측정한 기체량만 반영했고, 굽기는 다루지 않아요.';
+  else note += `같은 ${state.minute}분이라면 이 모델에서는 설탕 ${bestSugar}%일 때 가장 많이 부풀어요(약 ${fmt2(bestV)} mL).`;
+  if (state.minute > LAST_MEASURED) note += ' 45분 이후 값은 기울기가 계속 커진다고 가정한 예측이라, 60분까지 직접 측정해야 맞는지 확인할 수 있어요.';
+  note += ' 화면 속 반죽 크기는 발효 단계의 기체량만 반영했고, 굽기는 다루지 않아요.';
   $('rNote').textContent = note;
 
   const card = $('resultCard');
