@@ -1,11 +1,11 @@
 // =============================================================
 //  효모 발효 예측 모델
-//  Google Colab "효모_발효_최종_예측프로그램_v2.ipynb"와 같은 방법:
+//  Google Colab "효모_발효_최종_예측프로그램_v3.ipynb"와 같은 방법:
 //   1) 5분 구간마다 기울기 = (뒤 값 − 앞 값) ÷ 5  (mL/분)
 //   2) 이웃한 두 구간의 기울기 차이(기울기 증가량)의 평균을 구한다
 //      (가정: 기울기는 줄지 않는다 → 평균이 음수면 0으로 본다)
 //   3) 40분 이후: 다음 기울기 = 앞 기울기 + 평균 증가량,
-//      다음 값 = 앞 값 + 다음 기울기 × 5  → 45, 50, 55, 60분
+//      다음 값 = 앞 값 + 다음 기울기 × 5  → 45분, 50분, … 120분
 //   4) 실험하지 않은 농도는 같은 시간에서 양옆 농도 값을 비율로 섞는다
 //  - 실험값: 퀴네 발효관 사진 판독값 (단위 mL, 1회 실험)
 //  - null  : 사진에서 0.2 mL(눈금 한 칸) 미만이라 숫자로 읽지 못한 칸
@@ -13,8 +13,8 @@
 
 const TIMES = [0, 5, 10, 15, 20, 25, 30, 35, 40];   // 실험한 시간
 const LAST_MEASURED = 40;
-const MAX_MINUTE = 60;                               // 예측하는 가장 늦은 시간
-const STEP_TIMES = [];                               // 0, 5, ..., 60 (입력할 수 있는 시간)
+const MAX_MINUTE = 120;                              // 예측하는 가장 늦은 시간
+const STEP_TIMES = [];                               // 0, 5, ..., 120 (입력할 수 있는 시간)
 for (let t = 0; t <= MAX_MINUTE; t += 5) STEP_TIMES.push(t);
 
 // 왼쪽은 설탕 농도(질량 %), 오른쪽은 시간별 누적 기체 부피 증가량(mL)
@@ -93,7 +93,7 @@ function graphValue(sugar, t) {
   return between(sugar, low, high, lineValue(low, t), lineValue(high, t));
 }
 
-// 입력이 예측 범위 안인지 (농도 0% 또는 10~30%, 시간 0~60분 5분 단위)
+// 입력이 예측 범위 안인지 (농도 0% 또는 10~30%, 시간 0~120분 5분 단위)
 function inRange(sugar, minute) {
   return minute >= 0 && minute <= MAX_MINUTE && minute % 5 === 0 &&
     (sugar === 0 || (sugar >= 10 && sugar <= 30));
@@ -122,11 +122,11 @@ function predict(sugar, minute) {
   return { value, kind: minute > LAST_MEASURED ? 'sugar-future' : 'sugar', sugar, minute, low, high, lowD, highD };
 }
 
-// 화면 크기 기준: 이 프로그램에서 가장 크게 늘어나는 값 (20%, 60분 예측)
-const MAX_SCALE = Math.max(...MEASURED_SUGARS.map((c) => MODELS[c].table[MAX_MINUTE]));
+// 실험에서 가장 크게 늘어난 값 (20%, 40분) — 부풀기 지수 100의 기준
+const EXPERIMENT_MAX = 3.2;
 
 // 브라우저와 Node(검증용) 양쪽에서 쓰기
 if (typeof module !== 'undefined') {
-  module.exports = { TIMES, STEP_TIMES, READINGS, MEASURED_SUGARS, LAST_MEASURED, MAX_MINUTE, MAX_SCALE, MODELS,
+  module.exports = { TIMES, STEP_TIMES, READINGS, MEASURED_SUGARS, LAST_MEASURED, MAX_MINUTE, EXPERIMENT_MAX, MODELS,
     between, slopeInfo, makeTable, lineValue, graphValue, predict, inRange };
 }
